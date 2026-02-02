@@ -39,3 +39,10 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+.vercel
+node_modules/
+dist/
+public/engine/stockfish.js
+*.zst
+*.csv
+*puzzles.json
