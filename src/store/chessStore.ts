@@ -1,5 +1,13 @@
+import { Chess, Square } from "chess.js";
 import { create } from "zustand";
-import { Chess } from "chess.js";
+import {
+  createPosition,
+  MoveSource,
+  playMove as playDomainMove,
+  playUci as playDomainUci,
+  Promotion,
+  replaySanMoves,
+} from "../chess/domain/game";
 
 export type GameMode = "LOCAL" | "PUZZLE" | "ANALYSIS";
 
@@ -11,120 +19,122 @@ type ChessState = {
   selectedSquare: string | null;
   legalTargets: string[];
   lastMoveUci: string | null;
-  setMode: (m: GameMode) => void;
-  reset: (fen?: string) => void;
-  select: (sq: string | null) => void;
-  playMove: (from: string, to: string, promotion?: "q" | "r" | "b" | "n") => boolean;
-  playUci: (uci: string) => boolean;
-  loadSANMoves: (moves: string[]) => void;
-  undo: () => void;
+  lastMoveSource: MoveSource | null;
+  lastError: string | null;
+  setMode: (mode: GameMode) => void;
+  reset: (fen?: string) => boolean;
+  select: (square: string | null) => void;
+  playMove: (from: string, to: string, promotion?: Promotion) => boolean;
+  playUci: (uci: string, source?: MoveSource) => boolean;
+  loadSANMoves: (moves: string[]) => boolean;
+  undo: () => boolean;
+  clearError: () => void;
 };
+
+function gameState(chess: Chess) {
+  return {
+    chess,
+    fen: chess.fen(),
+    historySAN: chess.history(),
+    selectedSquare: null,
+    legalTargets: [],
+  };
+}
 
 export const useChessStore = create<ChessState>((set, get) => {
   const chess = new Chess();
   return {
     mode: "LOCAL",
-    chess,
-    fen: chess.fen(),
-    historySAN: [],
-    selectedSquare: null,
-    legalTargets: [],
+    ...gameState(chess),
     lastMoveUci: null,
-
-    setMode: (m) => set({ mode: m }),
-
+    lastMoveSource: null,
+    lastError: null,
+    setMode: (mode) => set({ mode }),
     reset: (fen) => {
-      const c = new Chess();
-      if (fen) c.load(fen);
+      const result = createPosition(fen);
+      if (!result.ok) {
+        set({ lastError: result.error, selectedSquare: null, legalTargets: [] });
+        return false;
+      }
       set({
-        chess: c,
-        fen: c.fen(),
-        historySAN: c.history(),
-        selectedSquare: null,
-        legalTargets: [],
+        ...gameState(result.chess),
         lastMoveUci: null,
+        lastMoveSource: null,
+        lastError: null,
       });
+      return true;
     },
-
-    select: (sq) => {
-      const c = get().chess;
-      if (!sq) {
+    select: (square) => {
+      if (!square) {
         set({ selectedSquare: null, legalTargets: [] });
         return;
       }
-      const moves = c.moves({ square: sq as any, verbose: true }) as any[];
-      set({
-        selectedSquare: sq,
-        legalTargets: moves.map((m) => m.to),
-      });
+      try {
+        const moves = get().chess.moves({ square: square as Square, verbose: true });
+        set({
+          selectedSquare: square,
+          legalTargets: moves.map((move) => move.to),
+          lastError: null,
+        });
+      } catch {
+        set({ selectedSquare: null, legalTargets: [], lastError: "Invalid square." });
+      }
     },
-
-    playMove: (from, to, promotion) => {
-      const c = get().chess;
-      const move = c.move({ from: from as any, to: to as any, promotion } as any);
-      if (!move) return false;
-
-      const uci = `${move.from}${move.to}${move.promotion ? move.promotion : ""}`;
-
-      set({
-        fen: c.fen(),
-        historySAN: c.history(),
-        selectedSquare: null,
-        legalTargets: [],
-        lastMoveUci: uci,
-      });
-
-      return true;
-    },
-
-    playUci: (uci) => {
-      const from = uci.slice(0, 2);
-      const to = uci.slice(2, 4);
-      const promo = uci.length >= 5 ? (uci[4] as any) : undefined;
-
-      const c = get().chess;
-      const move = c.move({ from: from as any, to: to as any, promotion: promo } as any);
-      if (!move) return false;
-
-      const played = `${move.from}${move.to}${move.promotion ? move.promotion : ""}`;
-
-      set({
-        fen: c.fen(),
-        historySAN: c.history(),
-        selectedSquare: null,
-        legalTargets: [],
-        lastMoveUci: played,
-      });
-
-      return true;
-    },
-
-    loadSANMoves: (moves) => {
-      const c = new Chess();
-      for (const m of moves) {
-        const ok = c.move(m as any);
-        if (!ok) break;
+    playMove: (from, to, promotion = "q") => {
+      const chess = get().chess;
+      const result = playDomainMove(chess, from, to, promotion);
+      if (!result.ok) {
+        set({ lastError: "That move is not legal.", selectedSquare: null, legalTargets: [] });
+        return false;
       }
       set({
-        chess: c,
-        fen: c.fen(),
-        historySAN: c.history(),
-        selectedSquare: null,
-        legalTargets: [],
-        lastMoveUci: null,
+        ...gameState(chess),
+        lastMoveUci: result.uci,
+        lastMoveSource: "user",
+        lastError: null,
       });
+      return true;
     },
-
-    undo: () => {
-      const c = get().chess;
-      c.undo();
+    playUci: (uci, source = "system") => {
+      const chess = get().chess;
+      const result = playDomainUci(chess, uci);
+      if (!result.ok) {
+        set({ lastError: result.error });
+        return false;
+      }
       set({
-        fen: c.fen(),
-        historySAN: c.history(),
-        selectedSquare: null,
-        legalTargets: [],
-        lastMoveUci: null,
+        ...gameState(chess),
+        lastMoveUci: result.uci,
+        lastMoveSource: source,
+        lastError: null,
       });
+      return true;
     },
+    loadSANMoves: (moves) => {
+      const result = replaySanMoves(moves);
+      set({
+        ...gameState(result.chess),
+        lastMoveUci: null,
+        lastMoveSource: null,
+        lastError: result.ok ? null : result.error,
+      });
+      return result.ok;
+    },
+    undo: () => {
+      const chess = get().chess;
+      const undone = chess.undo();
+      if (!undone) {
+        set({ lastError: "There is no move to undo." });
+        return false;
+      }
+      set({
+        ...gameState(chess),
+        lastMoveUci: null,
+        lastMoveSource: null,
+        lastError: null,
+      });
+      return true;
+    },
+    clearError: () => set({ lastError: null }),
   };
 });

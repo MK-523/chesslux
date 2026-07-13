@@ -1,75 +1,72 @@
 import React from "react";
-import { View, Text, Pressable } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import Card from "../../components/UI/Card";
-import SwitchRow from "../../components/UI/SwitchRow";
 import Pill from "../../components/UI/Pill";
+import SwitchRow from "../../components/UI/SwitchRow";
 import { useSettingsStore } from "../../store/settingsStore";
-import { boardThemes, themes, ThemeName } from "../../theme/theme";
+import { boardThemes, ThemeName, themes } from "../../theme/theme";
 
 export default function SettingsScreen() {
-  const themeName = useSettingsStore((s) => s.themeName);
-  const boardThemeKey = useSettingsStore((s) => s.boardThemeKey);
-  const showCoords = useSettingsStore((s) => s.showCoords);
-  const haptics = useSettingsStore((s) => s.haptics);
-  const sounds = useSettingsStore((s) => s.sounds);
-
-  const setThemeName = useSettingsStore((s) => s.setThemeName);
-  const setBoardThemeKey = useSettingsStore((s) => s.setBoardThemeKey);
-  const setShowCoords = useSettingsStore((s) => s.setShowCoords);
-  const setHaptics = useSettingsStore((s) => s.setHaptics);
-  const setSounds = useSettingsStore((s) => s.setSounds);
-
-  const t = themes[themeName];
-
-  const themeOptions: ThemeName[] = ["dark", "light"];
-  const boardKeys = Object.keys(boardThemes);
-
+  const themeName = useSettingsStore((state) => state.themeName);
+  const boardThemeKey = useSettingsStore((state) => state.boardThemeKey);
+  const showCoords = useSettingsStore((state) => state.showCoords);
+  const haptics = useSettingsStore((state) => state.haptics);
+  const sounds = useSettingsStore((state) => state.sounds);
+  const setThemeName = useSettingsStore((state) => state.setThemeName);
+  const setBoardThemeKey = useSettingsStore((state) => state.setBoardThemeKey);
+  const setShowCoords = useSettingsStore((state) => state.setShowCoords);
+  const setHaptics = useSettingsStore((state) => state.setHaptics);
+  const setSounds = useSettingsStore((state) => state.setSounds);
+  const theme = themes[themeName];
   return (
-    <View style={{ flex: 1, backgroundColor: t.bg, padding: 16, gap: 12 }}>
-      <Text style={{ color: t.text, fontSize: 22, fontWeight: "900" }}>Settings</Text>
-
+    <ScrollView style={{ flex: 1, backgroundColor: theme.bg }}
+      contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 32 }}>
+      <View>
+        <Text style={{ color: theme.text, fontSize: 22, fontWeight: "900" }}>Settings</Text>
+        <Text style={{ color: theme.subtext, marginTop: 4 }}>
+          Appearance and feedback preferences are saved on this device.
+        </Text>
+      </View>
       <Card>
-        <Text style={{ color: t.text, fontWeight: "900", marginBottom: 10 }}>Theme</Text>
+        <Text style={{ color: theme.text, fontWeight: "900", marginBottom: 10 }}>App theme</Text>
         <View style={{ flexDirection: "row", gap: 10, flexWrap: "wrap" }}>
-          {themeOptions.map((opt) => (
-            <Pressable
-              key={opt}
-              onPress={() => setThemeName(opt)}
+          {(["dark", "light"] as ThemeName[]).map((option) => (
+            <Pressable accessibilityRole="button" accessibilityState={{ selected: themeName === option }}
+              key={option} onPress={() => setThemeName(option)}
               style={{
-                paddingHorizontal: 12,
-                paddingVertical: 10,
-                borderRadius: 14,
-                backgroundColor: themeName === opt ? t.card2 : t.card,
-                borderWidth: 1,
-                borderColor: t.border,
-              }}
-            >
-              <Text style={{ color: t.text, fontWeight: "900" }}>{opt}</Text>
+                paddingHorizontal: 12, paddingVertical: 10, borderRadius: 14,
+                backgroundColor: themeName === option ? theme.accent : theme.card2,
+                borderWidth: 1, borderColor: themeName === option ? theme.accent : theme.border,
+              }}>
+              <Text style={{ color: themeName === option ? "#FFFFFF" : theme.text, fontWeight: "900" }}>
+                {option[0].toUpperCase() + option.slice(1)}
+              </Text>
             </Pressable>
           ))}
         </View>
       </Card>
-
       <Card>
-        <Text style={{ color: t.text, fontWeight: "900", marginBottom: 10 }}>Board</Text>
+        <Text style={{ color: theme.text, fontWeight: "900", marginBottom: 10 }}>Board</Text>
         <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-          {boardKeys.map((k) => (
-            <Pressable key={k} onPress={() => setBoardThemeKey(k)}>
-              <Pill label={k === boardThemeKey ? `${k} ✓` : k} />
+          {Object.keys(boardThemes).map((key) => (
+            <Pressable accessibilityRole="button" accessibilityState={{ selected: key === boardThemeKey }}
+              key={key} onPress={() => setBoardThemeKey(key)}>
+              <Pill label={key === boardThemeKey ? `${key} ✓` : key} />
             </Pressable>
           ))}
         </View>
-
         <View style={{ marginTop: 12 }}>
           <SwitchRow title="Show coordinates" value={showCoords} onChange={setShowCoords} />
         </View>
       </Card>
-
       <Card>
-        <Text style={{ color: t.text, fontWeight: "900", marginBottom: 10 }}>Feedback</Text>
+        <Text style={{ color: theme.text, fontWeight: "900" }}>Move feedback</Text>
+        <Text style={{ color: theme.subtext, marginTop: 5, marginBottom: 4, lineHeight: 19 }}>
+          Haptics run on supported devices. Sounds confirm moves, solved puzzles, and errors.
+        </Text>
         <SwitchRow title="Haptics" value={haptics} onChange={setHaptics} />
         <SwitchRow title="Sounds" value={sounds} onChange={setSounds} />
       </Card>
-    </View>
+    </ScrollView>
   );
 }

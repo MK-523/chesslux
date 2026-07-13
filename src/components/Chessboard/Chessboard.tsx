@@ -1,76 +1,88 @@
-import React, { useMemo } from "react";
-import { View, Pressable, Text } from "react-native";
+import React from "react";
+import { Pressable, Text, useWindowDimensions, View } from "react-native";
+import { Square } from "chess.js";
 import { useChessStore } from "../../store/chessStore";
 import { useSettingsStore } from "../../store/settingsStore";
+import { useStatsStore } from "../../store/statsStore";
 import { boardThemes, themes } from "../../theme/theme";
+import { provideFeedback } from "../../services/feedback";
 
-const files = ["a", "b", "c", "d", "e", "f", "g", "h"];
-const ranks = ["8", "7", "6", "5", "4", "3", "2", "1"];
+const WHITE_FILES = ["a", "b", "c", "d", "e", "f", "g", "h"];
+const WHITE_RANKS = ["8", "7", "6", "5", "4", "3", "2", "1"];
 
 function pieceGlyph(piece: string) {
   const map: Record<string, string> = {
-    p: "♟",
-    r: "♜",
-    n: "♞",
-    b: "♝",
-    q: "♛",
-    k: "♚",
-    P: "♙",
-    R: "♖",
-    N: "♘",
-    B: "♗",
-    Q: "♕",
-    K: "♔",
+    p: "♟", r: "♜", n: "♞", b: "♝", q: "♛", k: "♚",
+    P: "♙", R: "♖", N: "♘", B: "♗", Q: "♕", K: "♔",
   };
   return map[piece] ?? "";
 }
 
-export default function Chessboard({ size = 360 }: { size?: number }) {
-  const themeName = useSettingsStore((s) => s.themeName);
-  const boardThemeKey = useSettingsStore((s) => s.boardThemeKey);
-  const showCoords = useSettingsStore((s) => s.showCoords);
+export default function Chessboard({
+  size = 360,
+  orientation = "white",
+  interactive = true,
+}: {
+  size?: number;
+  orientation?: "white" | "black";
+  interactive?: boolean;
+}) {
+  const { width } = useWindowDimensions();
+  const resolvedSize = Math.min(size, Math.max(160, width - 32));
+  const themeName = useSettingsStore((state) => state.themeName);
+  const boardThemeKey = useSettingsStore((state) => state.boardThemeKey);
+  const showCoords = useSettingsStore((state) => state.showCoords);
+  const haptics = useSettingsStore((state) => state.haptics);
+  const sounds = useSettingsStore((state) => state.sounds);
+  const incrementMoves = useStatsStore((state) => state.incMoves);
+  const theme = themes[themeName];
+  const boardTheme = boardThemes[boardThemeKey] ?? boardThemes.blue;
+  const files = orientation === "white" ? WHITE_FILES : [...WHITE_FILES].reverse();
+  const ranks = orientation === "white" ? WHITE_RANKS : [...WHITE_RANKS].reverse();
 
-  const t = themes[themeName];
-  const bt = boardThemes[boardThemeKey] ?? boardThemes.blue;
-
-  const fen = useChessStore((s) => s.fen);
-  const selected = useChessStore((s) => s.selectedSquare);
-  const legalTargets = useChessStore((s) => s.legalTargets);
-  const select = useChessStore((s) => s.select);
-  const playMove = useChessStore((s) => s.playMove);
-  const chess = useChessStore((s) => s.chess);
-
-  const board = useMemo(() => chess.board(), [fen]);
-
-  const sqSize = size / 8;
+  useChessStore((state) => state.fen);
+  const selected = useChessStore((state) => state.selectedSquare);
+  const legalTargets = useChessStore((state) => state.legalTargets);
+  const select = useChessStore((state) => state.select);
+  const playMove = useChessStore((state) => state.playMove);
+  const chess = useChessStore((state) => state.chess);
+  const squareSize = resolvedSize / 8;
+  const preferences = { haptics, sounds };
 
   return (
     <View
+      accessibilityLabel={`Chessboard, ${orientation} orientation`}
       style={{
-        width: size,
-        height: size,
+        width: resolvedSize,
+        height: resolvedSize,
         borderRadius: 18,
         overflow: "hidden",
-        backgroundColor: t.card,
+        backgroundColor: theme.card,
         borderWidth: 1,
-        borderColor: t.border,
+        borderColor: theme.border,
       }}
     >
-      {ranks.map((r, ri) => (
-        <View key={r} style={{ flexDirection: "row" }}>
-          {files.map((f, fi) => {
-            const square = `${f}${r}`;
-            const isLight = (ri + fi) % 2 === 0;
+      {ranks.map((rank, rankIndex) => (
+        <View key={rank} style={{ flexDirection: "row" }}>
+          {files.map((file, fileIndex) => {
+            const square = `${file}${rank}` as Square;
+            const pieceObject = chess.get(square);
+            const piece = pieceObject
+              ? pieceObject.color === "w"
+                ? pieceObject.type.toUpperCase()
+                : pieceObject.type
+              : "";
+            const isLight = (Number(rank) + file.charCodeAt(0)) % 2 === 1;
             const isSelected = selected === square;
             const isTarget = legalTargets.includes(square);
-
-            const pieceObj = board[ri][fi];
-            const piece = pieceObj ? (pieceObj.color === "w" ? pieceObj.type.toUpperCase() : pieceObj.type) : "";
-
             return (
               <Pressable
                 key={square}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !interactive }}
+                accessibilityLabel={`${square}${piece ? `, ${pieceObject?.color === "w" ? "white" : "black"} piece` : ", empty"}`}
                 onPress={() => {
+                  if (!interactive) return;
                   if (!selected) {
                     if (piece) select(square);
                     return;
@@ -79,66 +91,51 @@ export default function Chessboard({ size = 360 }: { size?: number }) {
                     select(null);
                     return;
                   }
-                  const ok = playMove(selected, square, "q");
-                  if (!ok) {
-                    if (piece) select(square);
-                    else select(null);
+                  const moved = playMove(selected, square, "q");
+                  if (moved) {
+                    incrementMoves();
+                    provideFeedback("move", preferences).catch(() => undefined);
+                    return;
                   }
+                  provideFeedback("error", preferences).catch(() => undefined);
+                  if (piece) select(square);
+                  else select(null);
                 }}
                 style={{
-                  width: sqSize,
-                  height: sqSize,
+                  width: squareSize,
+                  height: squareSize,
                   alignItems: "center",
                   justifyContent: "center",
-                  backgroundColor: isLight ? bt.light : bt.dark,
+                  backgroundColor: isLight ? boardTheme.light : boardTheme.dark,
                 }}
               >
-                <View
-                  style={{
-                    position: "absolute",
-                    width: sqSize,
-                    height: sqSize,
-                    backgroundColor: isSelected ? "rgba(96,165,250,0.35)" : "transparent",
-                  }}
-                />
-                <View
-                  style={{
-                    position: "absolute",
-                    width: isTarget ? sqSize * 0.34 : 0,
-                    height: isTarget ? sqSize * 0.34 : 0,
-                    borderRadius: 999,
-                    backgroundColor: "rgba(17,24,39,0.35)",
-                  }}
-                />
-                <Text style={{ fontSize: sqSize * 0.62 }}>{pieceGlyph(piece)}</Text>
-
-                {showCoords && ri === 7 && (
-                  <Text
-                    style={{
-                      position: "absolute",
-                      bottom: 4,
-                      right: 6,
-                      fontSize: 10,
-                      color: isLight ? "rgba(0,0,0,0.45)" : "rgba(255,255,255,0.55)",
-                      fontWeight: "800",
-                    }}
-                  >
-                    {f}
-                  </Text>
+                <View style={{
+                  position: "absolute",
+                  width: squareSize,
+                  height: squareSize,
+                  backgroundColor: isSelected ? "rgba(96,165,250,0.35)" : "transparent",
+                }} />
+                <View style={{
+                  position: "absolute",
+                  width: isTarget ? squareSize * 0.34 : 0,
+                  height: isTarget ? squareSize * 0.34 : 0,
+                  borderRadius: 999,
+                  backgroundColor: "rgba(17,24,39,0.35)",
+                }} />
+                <Text style={{ fontSize: squareSize * 0.62 }}>{pieceGlyph(piece)}</Text>
+                {showCoords && rankIndex === 7 && (
+                  <Text style={{
+                    position: "absolute", bottom: 4, right: 6, fontSize: 10,
+                    color: isLight ? "rgba(0,0,0,0.45)" : "rgba(255,255,255,0.65)",
+                    fontWeight: "800",
+                  }}>{file}</Text>
                 )}
-                {showCoords && fi === 0 && (
-                  <Text
-                    style={{
-                      position: "absolute",
-                      top: 4,
-                      left: 6,
-                      fontSize: 10,
-                      color: isLight ? "rgba(0,0,0,0.45)" : "rgba(255,255,255,0.55)",
-                      fontWeight: "800",
-                    }}
-                  >
-                    {r}
-                  </Text>
+                {showCoords && fileIndex === 0 && (
+                  <Text style={{
+                    position: "absolute", top: 4, left: 6, fontSize: 10,
+                    color: isLight ? "rgba(0,0,0,0.45)" : "rgba(255,255,255,0.65)",
+                    fontWeight: "800",
+                  }}>{rank}</Text>
                 )}
               </Pressable>
             );

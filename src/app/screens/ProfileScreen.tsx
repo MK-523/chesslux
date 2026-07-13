@@ -1,45 +1,44 @@
-import React, { useEffect } from "react";
-import { View, Text } from "react-native";
+import React from "react";
+import { ScrollView, Text, View } from "react-native";
 import Card from "../../components/UI/Card";
 import Row from "../../components/UI/Row";
-import { useSettingsStore } from "../../store/settingsStore";
-import { themes } from "../../theme/theme";
-import { useStatsStore } from "../../store/statsStore";
 import { usePuzzleStore } from "../../store/puzzleStore";
+import { useSettingsStore } from "../../store/settingsStore";
+import { useStatsStore } from "../../store/statsStore";
+import { themes } from "../../theme/theme";
 
 export default function ProfileScreen() {
-  const themeName = useSettingsStore((s) => s.themeName);
-  const t = themes[themeName];
-
-  const hydrateStats = useStatsStore((s) => s.hydrate);
-  const hydratePuzzle = usePuzzleStore((s) => s.hydrate);
-
-  const gamesPlayed = useStatsStore((s) => s.gamesPlayed);
-  const movesMade = useStatsStore((s) => s.movesMade);
-  const puzzleSolved = useStatsStore((s) => s.puzzleSolved);
-  const puzzleAttempts = useStatsStore((s) => s.puzzleAttempts);
-  const bestPuzzleStreak = useStatsStore((s) => s.bestPuzzleStreak);
-
-  const streak = usePuzzleStore((s) => s.streak);
-
-  useEffect(() => {
-    hydrateStats();
-    hydratePuzzle();
-  }, [hydrateStats, hydratePuzzle]);
-
+  const themeName = useSettingsStore((state) => state.themeName);
+  const theme = themes[themeName];
+  const gamesPlayed = useStatsStore((state) => state.gamesPlayed);
+  const movesMade = useStatsStore((state) => state.movesMade);
+  const puzzleSolved = useStatsStore((state) => state.puzzleSolved);
+  const puzzleAttempts = useStatsStore((state) => state.puzzleAttempts);
+  const bestPuzzleStreak = useStatsStore((state) => state.bestPuzzleStreak);
+  const streak = usePuzzleStore((state) => state.streak);
+  const accuracy = puzzleAttempts ? `${Math.round((puzzleSolved / puzzleAttempts) * 100)}%` : "—";
   return (
-    <View style={{ flex: 1, backgroundColor: t.bg, padding: 16, gap: 12 }}>
-      <Text style={{ color: t.text, fontSize: 22, fontWeight: "900" }}>Profile</Text>
-
+    <ScrollView style={{ flex: 1, backgroundColor: theme.bg }}
+      contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 32 }}>
+      <View>
+        <Text style={{ color: theme.text, fontSize: 22, fontWeight: "900" }}>Profile</Text>
+        <Text style={{ color: theme.subtext, marginTop: 4 }}>
+          Progress is stored locally and never leaves this device.
+        </Text>
+      </View>
       <Card>
-        <Text style={{ color: t.text, fontWeight: "900", marginBottom: 8 }}>Stats</Text>
-        <Row left="Games played" right={`${gamesPlayed}`} />
-        <Row left="Moves made" right={`${movesMade}`} />
-        <Row left="Puzzle attempts" right={`${puzzleAttempts}`} />
-        <Row left="Puzzle solved" right={`${puzzleSolved}`} />
-        <Row left="Puzzle streak" right={`${streak}`} />
-        <Row left="Best streak" right={`${bestPuzzleStreak}`} />
+        <Text style={{ color: theme.text, fontWeight: "900", marginBottom: 8 }}>Activity</Text>
+        <Row left="Local games started" right={`${gamesPlayed}`} />
+        <Row left="Board moves made" right={`${movesMade}`} />
+        <Row left="Puzzle moves attempted" right={`${puzzleAttempts}`} />
+        <Row left="Puzzles solved" right={`${puzzleSolved}`} />
       </Card>
-    </View>
+      <Card>
+        <Text style={{ color: theme.text, fontWeight: "900", marginBottom: 8 }}>Tactics</Text>
+        <Row left="Current streak" right={`${streak}`} />
+        <Row left="Best streak" right={`${bestPuzzleStreak}`} />
+        <Row left="Solve rate" right={accuracy} />
+      </Card>
+    </ScrollView>
   );
 }
