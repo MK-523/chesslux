@@ -3,10 +3,23 @@
   "version": "1.0.0",
   "main": "index.ts",
   "scripts": {
+    "prepare:engine": "node scripts/prepareStockfish.js",
+    "prestart": "npm run prepare:engine",
     "start": "expo start",
+    "preandroid": "npm run prepare:engine",
     "android": "expo start --android",
+    "preios": "npm run prepare:engine",
     "ios": "expo start --ios",
-    "web": "expo start --web"
+    "preweb": "npm run prepare:engine",
+    "web": "expo start --web",
+    "typecheck": "tsc --noEmit",
+    "build:domain-tests": "node scripts/cleanTestBuild.js && tsc -p tsconfig.domain-tests.json",
+    "test:domain": "npm run build:domain-tests && node --test tests/*/*.test.js",
+    "validate:puzzles": "node scripts/validatePuzzles.js",
+    "test": "npm run test:domain && npm run validate:puzzles",
+    "build:web": "npm run prepare:engine && expo export --platform web --output-dir dist",
+    "build:native-bundles": "expo export --platform ios --output-dir dist-ios && expo export --platform android --output-dir dist-android",
+    "ci": "npm run typecheck && npm test && npm run build:web"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "^2.2.0",

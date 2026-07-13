@@ -1,202 +1,179 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { View, Text, Pressable } from "react-native";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import Chessboard from "../../components/Chessboard/Chessboard";
 import Card from "../../components/UI/Card";
 import Pill from "../../components/UI/Pill";
+import {
+  advancePuzzle,
+  displayThemes,
+  preparePuzzle,
+  PuzzleProgress,
+} from "../../chess/domain/puzzle";
+import { puzzles } from "../../chess/puzzles/puzzles";
+import { provideFeedback } from "../../services/feedback";
 import { useSettingsStore } from "../../store/settingsStore";
-import { themes } from "../../theme/theme";
-import puzzles from "../../chess/puzzles/puzzles.small.json";
 import { usePuzzleStore } from "../../store/puzzleStore";
 import { useChessStore } from "../../store/chessStore";
 import { useStatsStore } from "../../store/statsStore";
+import { themes } from "../../theme/theme";
 
-function norm4(uci: string) {
-  return uci.slice(0, 4);
-}
+const INITIAL_PROGRESS: PuzzleProgress = {
+  status: "invalid", nextUserIndex: 1, error: "Puzzle is loading.",
+};
 
 export default function PuzzlesScreen() {
-  const themeName = useSettingsStore((s) => s.themeName);
-  const t = themes[themeName];
+  const themeName = useSettingsStore((state) => state.themeName);
+  const haptics = useSettingsStore((state) => state.haptics);
+  const sounds = useSettingsStore((state) => state.sounds);
+  const theme = themes[themeName];
+  const index = usePuzzleStore((state) => state.puzzleIndex);
+  const streak = usePuzzleStore((state) => state.streak);
+  const winStreak = usePuzzleStore((state) => state.win);
+  const loseStreak = usePuzzleStore((state) => state.lose);
+  const nextPuzzle = usePuzzleStore((state) => state.nextPuzzle);
+  const incrementAttempt = useStatsStore((state) => state.incPuzzleAttempt);
+  const incrementSolved = useStatsStore((state) => state.incPuzzleSolved);
+  const setBestStreak = useStatsStore((state) => state.setBestPuzzleStreak);
+  const bestStreak = useStatsStore((state) => state.bestPuzzleStreak);
+  const setMode = useChessStore((state) => state.setMode);
+  const reset = useChessStore((state) => state.reset);
+  const lastMoveUci = useChessStore((state) => state.lastMoveUci);
+  const lastMoveSource = useChessStore((state) => state.lastMoveSource);
+  const lastError = useChessStore((state) => state.lastError);
+  const playUci = useChessStore((state) => state.playUci);
 
-  const hydratePuzzle = usePuzzleStore((s) => s.hydrate);
-  const idx = usePuzzleStore((s) => s.puzzleIndex);
-  const streak = usePuzzleStore((s) => s.streak);
-  const winStreak = usePuzzleStore((s) => s.win);
-  const loseStreak = usePuzzleStore((s) => s.lose);
-  const nextPuzzle = usePuzzleStore((s) => s.nextPuzzle);
+  const puzzle = puzzles[index % puzzles.length];
+  const themesForDisplay = useMemo(
+    () => displayThemes(puzzle.themes).slice(0, 3), [puzzle.themes]
+  );
+  const [progress, setProgress] = useState<PuzzleProgress>(INITIAL_PROGRESS);
+  const [orientation, setOrientation] = useState<"white" | "black">("white");
 
-  const hydrateStats = useStatsStore((s) => s.hydrate);
-  const incAttempt = useStatsStore((s) => s.incPuzzleAttempt);
-  const incSolved = useStatsStore((s) => s.incPuzzleSolved);
-  const setBestStreak = useStatsStore((s) => s.setBestPuzzleStreak);
-  const bestStreak = useStatsStore((s) => s.bestPuzzleStreak);
-
-  const setMode = useChessStore((s) => s.setMode);
-  const reset = useChessStore((s) => s.reset);
-  const lastMoveUci = useChessStore((s) => s.lastMoveUci);
-  const playUci = useChessStore((s) => s.playUci);
-
-  const puzzle = useMemo(() => {
-    const arr = puzzles as any[];
-    return arr[idx % arr.length];
-  }, [idx]);
-
-  const [step, setStep] = useState(0);
-  const [status, setStatus] = useState<"idle" | "win" | "lose">("idle");
-
-  useEffect(() => {
-    hydratePuzzle();
-    hydrateStats();
-  }, [hydratePuzzle, hydrateStats]);
-
-  useEffect(() => {
+  const startPuzzle = useCallback(() => {
     setMode("PUZZLE");
-    reset(puzzle.fen);
-    setStep(0);
-    setStatus("idle");
-  }, [puzzle.id, puzzle.fen, reset, setMode]);
+    const prepared = preparePuzzle(puzzle);
+    if (!prepared.ok) {
+      reset();
+      setProgress({ status: "invalid", nextUserIndex: 1, error: prepared.error });
+      return;
+    }
+    if (!reset(prepared.startFen)) {
+      setProgress({
+        status: "invalid", nextUserIndex: 1,
+        error: "The puzzle position could not be loaded.",
+      });
+      return;
+    }
+    setOrientation(prepared.solverColor);
+    setProgress(prepared.progress);
+  }, [puzzle, reset, setMode]);
 
+  useEffect(() => { startPuzzle(); }, [startPuzzle]);
   useEffect(() => {
-    if (status !== "idle") return;
-    if (!lastMoveUci) return;
-
-    incAttempt();
-
-    const expectedUser = puzzle.solutionUci[step];
-    if (!expectedUser) {
-      setStatus("win");
-      return;
-    }
-
-    if (norm4(lastMoveUci) !== norm4(expectedUser)) {
-      setStatus("lose");
+    if (progress.status !== "ready") return;
+    if (!lastMoveUci || lastMoveSource !== "user") return;
+    incrementAttempt();
+    const next = advancePuzzle(puzzle, progress, lastMoveUci);
+    if (next.progress.status === "incorrect") {
+      setProgress(next.progress);
       loseStreak();
+      provideFeedback("error", { haptics, sounds }).catch(() => undefined);
       return;
     }
-
-    let nextStep = step + 1;
-
-    if (nextStep >= puzzle.solutionUci.length) {
-      setStatus("win");
-      winStreak();
-      incSolved();
-      const newStreak = streak + 1;
-      if (newStreak > bestStreak) setBestStreak(newStreak);
-      setStep(nextStep);
-      return;
-    }
-
-    const oppUci = puzzle.solutionUci[nextStep];
-    const ok = playUci(oppUci);
-
-    if (!ok) {
-      setStatus("lose");
+    if (next.progress.status === "invalid") {
+      setProgress(next.progress);
       loseStreak();
+      provideFeedback("error", { haptics, sounds }).catch(() => undefined);
       return;
     }
-
-    nextStep += 1;
-
-    if (nextStep >= puzzle.solutionUci.length) {
-      setStatus("win");
+    if (next.progress.status === "solved") {
+      setProgress(next.progress);
       winStreak();
-      incSolved();
-      const newStreak = streak + 1;
-      if (newStreak > bestStreak) setBestStreak(newStreak);
-      setStep(nextStep);
+      incrementSolved();
+      const nextStreak = streak + 1;
+      if (nextStreak > bestStreak) setBestStreak(nextStreak);
+      provideFeedback("success", { haptics, sounds }).catch(() => undefined);
       return;
     }
-
-    setStep(nextStep);
+    setProgress(next.progress);
+    if (next.autoReply && !playUci(next.autoReply, "system")) {
+      setProgress({
+        ...next.progress,
+        status: "invalid",
+        error: "The puzzle's automatic reply is not legal in this position.",
+      });
+    }
   }, [
-    lastMoveUci,
-    status,
-    step,
-    puzzle,
-    playUci,
-    incAttempt,
-    loseStreak,
-    winStreak,
-    incSolved,
-    streak,
-    bestStreak,
-    setBestStreak,
+    bestStreak, haptics, incrementAttempt, incrementSolved, lastMoveSource,
+    lastMoveUci, loseStreak, playUci, progress, puzzle, setBestStreak,
+    sounds, streak, winStreak,
   ]);
 
+  const solverMoveCount = puzzle.solutionUci.length / 2;
+  const currentSolverMove = Math.min(
+    solverMoveCount, Math.floor((progress.nextUserIndex + 1) / 2)
+  );
+  const statusText = progress.status === "ready"
+    ? `Find the best move. Solver move ${currentSolverMove} of ${solverMoveCount}.`
+    : progress.status === "solved"
+    ? "Solved. Excellent line."
+    : progress.status === "incorrect"
+    ? "That move misses the tactic. Reset to try again or continue to the next puzzle."
+    : progress.error ?? "This puzzle could not be loaded.";
+
   return (
-    <View style={{ flex: 1, backgroundColor: t.bg, padding: 16, gap: 12 }}>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: theme.bg }}
+      contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 32 }}
+    >
       <View style={{ gap: 8 }}>
-        <Text style={{ color: t.text, fontSize: 22, fontWeight: "900" }}>Puzzles</Text>
+        <Text style={{ color: theme.text, fontSize: 22, fontWeight: "900" }}>Puzzles</Text>
         <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-          <Pill label={`Loaded: ${(puzzles as any[]).length}`} />
+          <Pill label={`Collection: ${puzzles.length.toLocaleString()}`} />
           <Pill label={`Streak: ${streak}`} />
           <Pill label={`Best: ${bestStreak}`} />
-          <Pill label={`Rating: ${puzzle.rating ?? "?"}`} />
+          <Pill label={`Rating: ${puzzle.rating ?? "unrated"}`} />
         </View>
-        <Text style={{ color: t.subtext }} numberOfLines={1}>
-          {puzzle.id} · {(puzzle.themes ?? []).slice(0, 3).join(", ")}
+        <Text style={{ color: theme.subtext }}>
+          {themesForDisplay.length ? themesForDisplay.join(" · ") : "Tactical line"}
         </Text>
       </View>
-
       <View style={{ alignItems: "center" }}>
-        <Chessboard size={360} />
+        <Chessboard size={360} orientation={orientation} interactive={progress.status === "ready"} />
       </View>
-
       <Card>
-        <Text style={{ color: t.text, fontWeight: "900", marginBottom: 8 }}>Status</Text>
-        <Text style={{ color: t.subtext, lineHeight: 20 }}>
-          {status === "idle"
-            ? `Find the best line. Step ${Math.min(step + 1, puzzle.solutionUci.length)} of ${puzzle.solutionUci.length}`
-            : status === "win"
-            ? "Solved."
-            : "Incorrect. Reset or go Next."}
-        </Text>
-
+        <Text style={{ color: theme.text, fontWeight: "900", marginBottom: 8 }}>Status</Text>
+        <Text
+          accessibilityLiveRegion="polite"
+          style={{
+            color: progress.status === "solved" ? theme.good
+              : progress.status === "incorrect" || progress.status === "invalid"
+              ? theme.bad : theme.subtext,
+            lineHeight: 20,
+          }}
+        >{statusText}</Text>
+        {lastError ? <Text style={{ color: theme.bad, marginTop: 8 }}>{lastError}</Text> : null}
         <View style={{ flexDirection: "row", gap: 10, marginTop: 12 }}>
           <Pressable
-            onPress={() => {
-              setMode("PUZZLE");
-              reset(puzzle.fen);
-              setStep(0);
-              setStatus("idle");
-            }}
+            accessibilityRole="button" onPress={startPuzzle}
             style={{
-              flex: 1,
-              padding: 12,
-              borderRadius: 14,
-              backgroundColor: t.card2,
-              borderWidth: 1,
-              borderColor: t.border,
-              alignItems: "center",
+              flex: 1, padding: 12, borderRadius: 14, backgroundColor: theme.card2,
+              borderWidth: 1, borderColor: theme.border, alignItems: "center",
             }}
           >
-            <Text style={{ color: t.text, fontWeight: "900" }}>Reset</Text>
+            <Text style={{ color: theme.text, fontWeight: "900" }}>Reset</Text>
           </Pressable>
-
           <Pressable
-            onPress={() => {
-              nextPuzzle();
-            }}
-            style={{
-              flex: 1,
-              padding: 12,
-              borderRadius: 14,
-              backgroundColor: t.card2,
-              borderWidth: 1,
-              borderColor: t.border,
-              alignItems: "center",
-            }}
+            accessibilityRole="button" onPress={nextPuzzle}
+            style={{ flex: 1, padding: 12, borderRadius: 14, backgroundColor: theme.accent, alignItems: "center" }}
           >
-            <Text style={{ color: t.text, fontWeight: "900" }}>Next</Text>
+            <Text style={{ color: "#FFFFFF", fontWeight: "900" }}>Next puzzle</Text>
           </Pressable>
         </View>
       </Card>
-
-      <Card>
-        <Text style={{ color: t.text, fontWeight: "900", marginBottom: 8 }}>Debug</Text>
-        <Text style={{ color: t.subtext }}>Expected: {puzzle.solutionUci[step] ?? "-"}</Text>
-        <Text style={{ color: t.subtext }}>Last move: {lastMoveUci ?? "-"}</Text>
-      </Card>
-    </View>
+      <Text style={{ color: theme.subtext, fontSize: 12, textAlign: "center" }}>
+        Puzzle {index % puzzles.length + 1} of {puzzles.length} · ID {puzzle.id}
+      </Text>
+    </ScrollView>
   );
 }

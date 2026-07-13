@@ -1,148 +1,135 @@
 import { Platform } from "react-native";
 
-type Update = {
+export type EngineStatus = "loading" | "ready" | "unavailable";
+export type EngineUpdate = {
+  status: EngineStatus;
+  message: string;
   evalCp: number | null;
   mate: number | null;
   bestMove: string | null;
 };
-
-type Listener = (u: Update) => void;
+type Listener = (update: EngineUpdate) => void;
 
 class Engine {
-  private engine: any = null;
+  private engine: Worker | null = null;
   private listeners: Listener[] = [];
-  private state: Update = { evalCp: null, mate: null, bestMove: null };
-
+  private state: EngineUpdate = {
+    status: "loading", message: "Starting Stockfish…",
+    evalCp: null, mate: null, bestMove: null,
+  };
   private ready = false;
   private pending: { fen: string; depth: number } | null = null;
+  private startupTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
-    if (Platform.OS === "web") {
-      try {
-        this.engine = new Worker("/engine/stockfish.worker.js");
-
-        this.engine.onmessage = (e: any) => {
-          const line = e?.data;
-          if (typeof line === "string") this.handleLine(line);
-        };
-
-        this.engine.onerror = (err: any) => {
-          console.error("Stockfish worker error:", err);
-        };
-
-        this.post("uci");
-        this.post("isready");
-        return;
-      } catch (e) {
-        console.error("Failed to create Stockfish worker:", e);
-        this.engine = null;
-        return;
-      }
-    }
-
-    try {
-      const mod = require("./vendor/stockfish.js");
-      const Factory =
-        typeof mod === "function"
-          ? mod
-          : mod && typeof mod.default === "function"
-          ? mod.default
-          : (global as any).STOCKFISH || (global as any).Stockfish || null;
-
-      if (!Factory) return;
-
-      this.engine = Factory();
-      this.engine.onmessage = (e: any) => {
-        const line = typeof e === "string" ? e : e?.data;
-        if (typeof line === "string") this.handleLine(line);
+    if (Platform.OS !== "web") {
+      this.state = {
+        ...this.state,
+        status: "unavailable",
+        message: "Local play and puzzles work on native. Engine analysis is currently web-only.",
       };
-
+      return;
+    }
+    try {
+      this.engine = new Worker(
+        "/engine/stockfish.worker.js#/engine/stockfish-17.1-lite-single.wasm"
+      );
+      this.engine.onmessage = (event: MessageEvent) => {
+        if (typeof event.data === "string") this.handleLine(event.data);
+      };
+      this.engine.onerror = () => {
+        this.markUnavailable("Stockfish could not be loaded. PGN review is still available.");
+      };
+      this.startupTimer = setTimeout(() => {
+        if (!this.ready) {
+          this.markUnavailable("Stockfish timed out while starting. PGN review is still available.");
+        }
+      }, 12_000);
       this.post("uci");
       this.post("isready");
-    } catch (e) {
-      console.error("Native stockfish init error:", e);
-      this.engine = null;
+    } catch {
+      this.markUnavailable("This browser cannot start the Stockfish worker.");
     }
   }
 
-  private post(cmd: string) {
+  private post(command: string) {
     if (!this.engine) return;
-    try {
-      this.engine.postMessage(cmd);
-    } catch {}
+    try { this.engine.postMessage(command); }
+    catch { this.markUnavailable("Stockfish stopped responding."); }
   }
-
-  private emit() {
-    for (const fn of this.listeners) fn(this.state);
+  private emit() { for (const listener of this.listeners) listener(this.state); }
+  private markUnavailable(message: string) {
+    this.ready = false;
+    this.pending = null;
+    if (this.startupTimer) clearTimeout(this.startupTimer);
+    this.startupTimer = null;
+    this.engine?.terminate();
+    this.engine = null;
+    this.state = {
+      status: "unavailable", message, evalCp: null, mate: null, bestMove: null,
+    };
+    this.emit();
   }
-
-  onUpdate(fn: Listener) {
-    this.listeners.push(fn);
-    fn(this.state);
+  onUpdate(listener: Listener) {
+    this.listeners.push(listener);
+    listener(this.state);
     return () => {
-      this.listeners = this.listeners.filter((x) => x !== fn);
+      this.listeners = this.listeners.filter((candidate) => candidate !== listener);
     };
   }
-
-  private handleLine(line: string) {
-    if (line === "worker:ok") return;
-
+  private handleLine(rawLine: string) {
+    const line = rawLine.trim();
+    if (!line || line === "worker:ok") return;
     if (line.startsWith("worker:error:")) {
-      console.error(line);
+      this.markUnavailable(line.replace("worker:error:", "").trim());
       return;
     }
-
     if (line === "readyok") {
       this.ready = true;
+      if (this.startupTimer) clearTimeout(this.startupTimer);
+      this.startupTimer = null;
+      this.state = { ...this.state, status: "ready", message: "Stockfish is ready." };
+      this.emit();
       if (this.pending) {
-        const { fen, depth } = this.pending;
+        const pending = this.pending;
         this.pending = null;
-        this.analyzeFen(fen, depth);
+        this.analyzeFen(pending.fen, pending.depth);
       }
       return;
     }
-
-    if (line.includes("score mate")) {
-      const m = line.match(/score mate (-?\d+)/);
-      if (m) {
-        this.state = { ...this.state, mate: parseInt(m[1], 10), evalCp: null };
-        this.emit();
-      }
-      return;
+    const mateMatch = line.match(/score mate (-?\d+)/);
+    if (mateMatch) {
+      this.state = { ...this.state, mate: Number.parseInt(mateMatch[1], 10), evalCp: null };
+      this.emit();
     }
-
-    if (line.includes("score cp")) {
-      const m = line.match(/score cp (-?\d+)/);
-      if (m) {
-        this.state = { ...this.state, evalCp: parseInt(m[1], 10), mate: null };
-        this.emit();
-      }
-      return;
+    const scoreMatch = line.match(/score cp (-?\d+)/);
+    if (scoreMatch) {
+      this.state = { ...this.state, evalCp: Number.parseInt(scoreMatch[1], 10), mate: null };
+      this.emit();
     }
-
     if (line.startsWith("bestmove")) {
-      const mv = line.split(" ")[1] ?? null;
-      this.state = { ...this.state, bestMove: mv };
+      const bestMove = line.split(/\s+/)[1];
+      this.state = { ...this.state, bestMove: bestMove || null };
       this.emit();
     }
   }
-
-  analyzeFen(fen: string, depth = 16) {
-    if (!this.engine) return;
-
+  analyzeFen(fen: string, depth = 16): boolean {
+    if (this.state.status === "unavailable" || !this.engine) return false;
     if (!this.ready) {
       this.pending = { fen, depth };
       this.post("isready");
-      return;
+      return true;
     }
-
-    this.state = { evalCp: null, mate: null, bestMove: null };
+    this.state = {
+      ...this.state,
+      message: "Analyzing the current position…",
+      evalCp: null, mate: null, bestMove: null,
+    };
     this.emit();
-
     this.post("stop");
-    this.post("ucinewgame");
     this.post(`position fen ${fen}`);
-    this.post(`go depth ${depth}`);
+    this.post(`go depth ${Math.min(22, Math.max(1, depth))}`);
+    return true;
   }
 }
 

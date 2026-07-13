@@ -6,6 +6,9 @@ node_modules/
 # Expo
 .expo/
 dist/
+dist-ios/
+dist-android/
+.test-dist/
 web-build/
 expo-env.d.ts
 
@@ -42,7 +45,9 @@ yarn-error.*
 .vercel
 node_modules/
 dist/
-public/engine/stockfish.js
+public/engine/stockfish-17.1-lite-single.js
+public/engine/stockfish-17.1-lite-single.wasm
+public/engine/STOCKFISH-GPL-3.0.txt
 *.zst
 *.csv
 *puzzles.json

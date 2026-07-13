@@ -1,0 +1,13 @@
+Lichess puzzle database notice
+
+The puzzle records included in this repository were derived from the Lichess
+open puzzle database. Lichess releases its database exports under the Creative
+Commons CC0 public-domain dedication.
+
+Source and current database documentation:
+https://database.lichess.org/#puzzles
+
+CC0 1.0 legal code:
+https://creativecommons.org/publicdomain/zero/1.0/legalcode
+
+This notice is informational and does not add restrictions to the CC0 data.
